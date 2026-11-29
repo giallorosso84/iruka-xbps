@@ -14,6 +14,23 @@
 #include <sys/wait.h>
 #include <fcntl.h>
 
+static bool confirmPkexecPrivileges(GtkWindow *parent) {
+    GtkWidget *dialog = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL,
+        GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+        "%s", _("This operation requires pkexec permissions.\n\n"
+                "Press OK to authenticate. The privileged helper will be restarted."));
+    gtk_dialog_add_button(GTK_DIALOG(dialog), _("Cancel"), GTK_RESPONSE_CANCEL);
+    gtk_dialog_add_button(GTK_DIALOG(dialog), _("OK"), GTK_RESPONSE_ACCEPT);
+    gint response = gtk_dialog_run(GTK_DIALOG(dialog));
+    gtk_widget_destroy(dialog);
+
+    if (response != GTK_RESPONSE_ACCEPT) return false;
+
+    PrivilegedDaemon::instance().stop();
+    PrivilegedDaemon::instance().start();
+    return true;
+}
+
 void MainWindow::runCommandQueue() {
     if (m_commandQueue.empty() || m_transactionRunning) return;
 
@@ -90,7 +107,8 @@ static std::string shellQuote(const std::string &arg) {
     return out;
 }
 
-void MainWindow::execWithPrivileges(const std::vector<std::string> &args) {
+void MainWindow::execWithPrivileges(const std::vector<std::string> &args,
+                                    bool retried) {
     std::string cmd;
     for (size_t i = 0; i < args.size(); ++i) {
         if (i) cmd += ' ';
@@ -99,6 +117,8 @@ void MainWindow::execWithPrivileges(const std::vector<std::string> &args) {
 
     auto *result = new ExecResult();
     result->win = this;
+    result->args = args;
+    result->retried = retried;
 
     std::thread([result, cmd]() {
         MainWindow *win = result->win;
@@ -112,7 +132,7 @@ void MainWindow::execWithPrivileges(const std::vector<std::string> &args) {
 
         int code = PrivilegedDaemon::instance().run(cmd, sink);
         if (code == -1) {
-            sink(_("Error: privileged helper is not available.\n"));
+            result->authFailed = true;
         }
 
         g_idle_add(exec_done_cb, result);
@@ -132,6 +152,21 @@ void MainWindow::appendProgressOutput(const std::string &text) {
                                  0.0, FALSE, 0.0, 0.0);
 }
 
-void MainWindow::applyExecResult() {
+void MainWindow::applyExecResult(const std::vector<std::string> &args,
+                                 bool authFailed, bool retried) {
+    if (authFailed) {
+        // The helper was not available (pkexec cancelled or failed). Ask the
+        // user once to authenticate again and retry the same command.
+        if (!retried && confirmPkexecPrivileges(GTK_WINDOW(m_window))) {
+            execWithPrivileges(args, true);
+            return;
+        }
+
+        m_commandQueue.clear();
+        appendProgressOutput(_("Error: privileged helper is not available.\n"));
+        finishRun();
+        return;
+    }
+
     startNextCommand();
 }

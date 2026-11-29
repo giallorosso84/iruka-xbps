@@ -25,7 +25,7 @@ gboolean info_done_cb(gpointer data) {
 gboolean exec_done_cb(gpointer data) {
     auto *r = static_cast<ExecResult*>(data);
     if (!r->win->isDestroyed()) {
-        r->win->applyExecResult();
+        r->win->applyExecResult(r->args, r->authFailed, r->retried);
     }
     delete r;
     return G_SOURCE_REMOVE;
@@ -103,6 +103,9 @@ void MainWindow::cb_btn_apply(GtkWidget*, gpointer d) {
 
 void MainWindow::cb_popup_install(GtkWidget*, gpointer d) {
     static_cast<MainWindow*>(d)->do_install();
+}
+void MainWindow::cb_popup_update(GtkWidget*, gpointer d) {
+    static_cast<MainWindow*>(d)->do_update_package();
 }
 void MainWindow::cb_popup_remove(GtkWidget*, gpointer d) {
     static_cast<MainWindow*>(d)->do_remove();
